@@ -5,6 +5,12 @@ HP ini jadi host, HP target disambung kabel USB OTG.
 
 ## Fitur
 
+UI terpisah per bagian dalam tab yang bisa digeser: Info/Reboot,
+Akun Xiaomi, UBL, Flash, Recovery, Terminal, Debloat, Sideload, Log.
+Tiap bagian punya panel log sendiri yang bisa disalin; tab Log
+menampung semua log. Tema glassmorphism ringan: kartu kaca tembus
+cahaya di atas latar gelap, tanpa blur berat.
+
 - Deteksi USB OTG mode ADB dan fastboot, izin USB
 - Info perangkat, reboot sistem / recovery / bootloader
 - Terminal ADB shell dan perintah fastboot manual
@@ -18,7 +24,7 @@ HP ini jadi host, HP target disambung kabel USB OTG.
   Keystore. Kata sandi tidak pernah dibaca/disimpan aplikasi. Token sesi
   bisa disalin sebagai HEX atau diimpor dari HP lain oleh pemilik akun
   sendiri — HEX itu setara kata sandi sesi, jangan dibagikan.
-- Log bisa disalin
+- Log tiap bagian bisa disalin dan dibersihkan
 
 ## Yang sengaja tidak ada
 
@@ -35,12 +41,12 @@ Butuh Android SDK build-tools 34 dan JDK 17.
 ./build.sh
 ```
 
-Hasil `HozinOTGTools-v1.1.0.apk` (sekitar 61 KB). Keystore dibuat lokal
+Hasil `HozinOTGTools-v1.2.0.apk` (sekitar 69 KB). Keystore dibuat lokal
 saat build pertama dan tidak masuk repo.
 
 ## Status
 
-v1.1.0 lulus build lokal, tanda tangan v2/v3, zipalign, audit dex.
+v1.2.0 lulus build lokal, tanda tangan v2/v3, zipalign, audit dex.
 Belum uji perangkat: sambungan OTG, ADB, fastboot, flash, sideload, dan
 unlock Xiaomi vonisnya sesudah uji di HP nyata. Flash/erase bisa
 menghapus data target — pakai dengan sadar.

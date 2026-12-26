@@ -7,7 +7,7 @@ ANDROID_JAR="$SDK/platforms/android-34/android.jar"
 export JAVA_HOME="${JAVA_HOME:-$HOME/workspace/tools/jdk17}"
 export PATH="$JAVA_HOME/bin:$PATH"
 BUILD="$APP/build"
-OUT="${1:-$APP/HozinOTGTools-v1.1.0.apk}"
+OUT="${1:-$APP/HozinOTGTools-v1.2.0.apk}"
 KS="$APP/hozin-otg-tools.keystore"
 KS_PASS="${KEYSTORE_PASSWORD:-hozin-otg-tools}"
 KEY_PASS="${KEY_PASSWORD:-$KS_PASS}"
@@ -26,7 +26,7 @@ jar cf "$BUILD/app.jar" -C "$BUILD/classes" .
 "$BT/aapt2" compile --dir "$APP/res" -o "$BUILD/res.zip"
 "$BT/aapt2" link -o "$BUILD/unsigned.apk" -I "$ANDROID_JAR" \
   --manifest "$APP/AndroidManifest.xml" -A "$APP/assets" "$BUILD/res.zip" \
-  --min-sdk-version 26 --target-sdk-version 34 --version-code 3 --version-name 1.1.0
+  --min-sdk-version 26 --target-sdk-version 34 --version-code 4 --version-name 1.2.0
 python3 - "$BUILD/unsigned.apk" "$BUILD/dex/classes.dex" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1], "a", zipfile.ZIP_STORED) as z:
