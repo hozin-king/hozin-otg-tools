@@ -11,6 +11,9 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
 import android.net.Uri;
@@ -21,6 +24,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -34,17 +38,41 @@ import java.util.concurrent.Executors;
  * Hozin OTG Tools — alat servis dua HP lewat OTG, open source, kode sendiri.
  * Tanpa lisensi server, tanpa kendali remot. Akun Xiaomi milik pengguna
  * sendiri; token sesi terenkripsi di SQLite lokal (Android Keystore).
+ *
+ * UI terpisah per bagian (tab): Info/Reboot, Akun Xiaomi, UBL, Flash,
+ * Recovery, Terminal, Debloat, Sideload, Log. Tiap bagian punya panel
+ * log sendiri yang bisa disalin; tab Log menampung semua log.
+ * Tema glassmorphism ringan: kartu tembus cahaya di atas latar gelap,
+ * tanpa blur berat supaya tetap ringan di HP kelas bawah.
  */
 public final class MainActivity extends Activity {
     private static final String ACTION_USB = "id.hozinking.otgtools.USB_PERMISSION";
     private static final int REQ_FILE = 7;
     private static final int REQ_LOGIN = 8;
+
+    // Indeks bagian/tab.
+    private static final int P_INFO = 0, P_AKUN = 1, P_UBL = 2, P_FLASH = 3,
+            P_RECOVERY = 4, P_TERMINAL = 5, P_DEBLOAT = 6, P_SIDELOAD = 7, P_LOG = 8;
+    private static final String[] TAB_NAMES = {
+            "Info/Reboot", "Akun Xiaomi", "UBL", "Flash", "Recovery",
+            "Terminal", "Debloat", "Sideload", "Log"};
+
+    // Palet kaca: latar teal gelap, kartu putih tembus cahaya.
+    private static final int C_TEXT = Color.rgb(0xf2, 0xf5, 0xf3);
+    private static final int C_MUTED = Color.rgb(0xb9, 0xc8, 0xc2);
+    private static final int C_ACCENT = Color.rgb(0x14, 0x8a, 0x7d);
+    private static final int C_DANGER = Color.rgb(0xb0, 0x3a, 0x2e);
+
     private final ExecutorService exec = Executors.newSingleThreadExecutor();
     private UsbLink usb;
     private AdbClient adb;
     private FastbootClient fb;
-    private TextView status, logView;
-    private ScrollView logScroll;
+    private TextView status;
+    private final TextView[] logViews = new TextView[TAB_NAMES.length];
+    private final ScrollView[] logScrolls = new ScrollView[TAB_NAMES.length];
+    private final View[] pages = new View[TAB_NAMES.length];
+    private final Button[] tabBtns = new Button[TAB_NAMES.length];
+    private int activePage = P_INFO;
     private EditText cmdInput, partitionInput, packageInput;
     private String pendingFileAction;
     private final XiaomiUnlock xiaomi = new XiaomiUnlock();
@@ -61,10 +89,10 @@ public final class MainActivity extends Activity {
         registerReceiver(usbReceiver, new IntentFilter(ACTION_USB), rf);
         registerReceiver(usbReceiver, new IntentFilter(UsbManager.ACTION_USB_DEVICE_ATTACHED), rf);
         registerReceiver(usbReceiver, new IntentFilter(UsbManager.ACTION_USB_DEVICE_DETACHED), rf);
-        try { refreshStatus(); } catch (Exception e) { log("Status USB gagal dibaca: " + e.getMessage()); }
+        try { refreshStatus(); } catch (Exception e) { logTo(P_INFO, "Status USB gagal dibaca: " + e.getMessage()); }
         String saved = null;
         try { saved = session.maskedAccount(); } catch (Exception ignored) {}
-        if (saved != null) log("Token sesi Xiaomi tersimpan terenkripsi untuk akun " + saved + " (SQLite lokal, kunci Keystore).");
+        if (saved != null) logTo(P_AKUN, "Token sesi Xiaomi tersimpan terenkripsi untuk akun " + saved + " (SQLite lokal, kunci Keystore).");
     }
 
     @Override protected void onDestroy() {
@@ -81,11 +109,11 @@ public final class MainActivity extends Activity {
                 UsbDevice d = i.getParcelableExtra(UsbManager.EXTRA_DEVICE);
                 boolean ok = i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
                 if (ok && d != null) connect(d);
-                else log("Izin USB ditolak.");
+                else logTo(P_INFO, "Izin USB ditolak.");
             } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(i.getAction())) {
                 if (usb != null) usb.close();
                 adb = null; fb = null;
-                log("HP target terlepas.");
+                logTo(P_INFO, "HP target terlepas.");
                 refreshStatus();
             } else {
                 refreshStatus();
@@ -93,110 +121,271 @@ public final class MainActivity extends Activity {
         }
     };
 
-    // ---------- UI ----------
+    // ---------- tema kaca ----------
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+    /** Latar gelap dengan lingkaran lembut supaya kartu kaca terlihat tembus. */
+    private Drawable backdrop() {
+        GradientDrawable base = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.rgb(0x0d, 0x2b, 0x2e), Color.rgb(0x12, 0x1f, 0x2b)});
+        GradientDrawable c1 = new GradientDrawable();
+        c1.setShape(GradientDrawable.OVAL);
+        c1.setColor(Color.argb(70, 0x14, 0x8a, 0x7d));
+        GradientDrawable c2 = new GradientDrawable();
+        c2.setShape(GradientDrawable.OVAL);
+        c2.setColor(Color.argb(55, 0xc0, 0x39, 0x2b));
+        LayerDrawable layers = new LayerDrawable(new Drawable[]{base, c1, c2});
+        layers.setLayerInset(1, -dp(90), -dp(70), dp(170), dp(430));
+        layers.setLayerInset(2, dp(190), dp(430), -dp(110), -dp(60));
+        return layers;
+    }
+
+    /** Kartu kaca: isi putih tembus cahaya, garis tepi terang tipis. */
+    private GradientDrawable glass(int alpha) {
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dp(14));
+        g.setColor(Color.argb(alpha, 0xff, 0xff, 0xff));
+        g.setStroke(dp(1), Color.argb(80, 0xff, 0xff, 0xff));
+        return g;
+    }
 
     private TextView label(String s, int sp, boolean bold) {
         TextView t = new TextView(this);
         t.setText(s); t.setTextSize(sp);
-        t.setTextColor(Color.rgb(0x1c, 0x24, 0x20));
+        t.setTextColor(C_TEXT);
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
         return t;
     }
-    private Button btn(String s, View.OnClickListener l) {
+    private TextView muted(String s) {
+        TextView t = label(s, 13, false);
+        t.setTextColor(C_MUTED);
+        return t;
+    }
+
+    private Button btn(String s, View.OnClickListener l) { return btn(s, l, false, false); }
+    private Button btnPrimary(String s, View.OnClickListener l) { return btn(s, l, true, false); }
+    private Button btnDanger(String s, View.OnClickListener l) { return btn(s, l, false, true); }
+    private Button btn(String s, View.OnClickListener l, boolean primary, boolean danger) {
         Button b = new Button(this);
         b.setText(s); b.setAllCaps(false); b.setOnClickListener(l);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(14);
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dp(10));
+        if (primary) g.setColor(C_ACCENT);
+        else if (danger) g.setColor(Color.argb(200, 0xb0, 0x3a, 0x2e));
+        else {
+            g.setColor(Color.argb(42, 0xff, 0xff, 0xff));
+            g.setStroke(dp(1), Color.argb(70, 0xff, 0xff, 0xff));
+        }
+        b.setBackground(g);
+        b.setPadding(dp(12), dp(10), dp(12), dp(10));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        p.topMargin = dp(4); b.setLayoutParams(p);
+        p.topMargin = dp(6); b.setLayoutParams(p);
         return b;
     }
+
     private EditText input(String hint, boolean password) {
         EditText e = new EditText(this);
         e.setHint(hint); e.setSingleLine(true);
+        e.setTextColor(C_TEXT);
+        e.setHintTextColor(Color.argb(150, 0xff, 0xff, 0xff));
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dp(10));
+        g.setColor(Color.argb(30, 0x00, 0x00, 0x00));
+        g.setStroke(dp(1), Color.argb(60, 0xff, 0xff, 0xff));
+        e.setBackground(g);
+        e.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        p.topMargin = dp(6); e.setLayoutParams(p);
         if (password) e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         return e;
     }
-    private void section(LinearLayout root, String title) {
-        TextView t = label(title, 15, true);
+
+    /** Kartu kaca berisi kontrol satu bagian. */
+    private LinearLayout card(LinearLayout page) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(glass(34));
+        c.setPadding(dp(14), dp(12), dp(14), dp(14));
+        c.setElevation(dp(2));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        p.topMargin = dp(16); t.setLayoutParams(p);
-        root.addView(t);
+        p.topMargin = dp(10); c.setLayoutParams(p);
+        page.addView(c);
+        return c;
     }
 
-    private void buildUi() {
+    /** Panel log sendiri untuk satu bagian: bisa disalin dan dibersihkan. */
+    private void logPanel(LinearLayout page, int idx) {
+        TextView t = label("Log " + TAB_NAMES[idx], 14, true);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        tp.topMargin = dp(16); t.setLayoutParams(tp);
+        page.addView(t);
+
+        TextView lv = label("", 12, false);
+        lv.setTypeface(Typeface.MONOSPACE);
+        lv.setTextIsSelectable(true);
+        lv.setGravity(Gravity.TOP);
+        lv.setPadding(dp(10), dp(8), dp(10), dp(8));
+        logViews[idx] = lv;
+
+        ScrollView sv = new ScrollView(this);
+        sv.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, idx == P_LOG ? dp(420) : dp(180)));
+        sv.setBackground(glass(22));
+        sv.addView(lv);
+        logScrolls[idx] = sv;
+        page.addView(sv);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        Button copy = btn("Salin log", v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(ClipData.newPlainText("log-" + TAB_NAMES[idx], logViews[idx].getText()));
+            toast("Log " + TAB_NAMES[idx] + " disalin.");
+        });
+        Button clear = btn("Bersihkan", v -> logViews[idx].setText(""));
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        half.topMargin = dp(6); half.rightMargin = dp(4);
+        copy.setLayoutParams(half);
+        LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        half2.topMargin = dp(6); half2.leftMargin = dp(4);
+        clear.setLayoutParams(half2);
+        row.addView(copy); row.addView(clear);
+        page.addView(row);
+    }
+
+    /** Satu halaman bagian: judul, keterangan, kartu kontrol, panel log. */
+    private LinearLayout page(LinearLayout container, int idx, String desc) {
         ScrollView scroll = new ScrollView(this);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(16), dp(16), dp(24));
-        root.setBackgroundColor(Color.rgb(0xf6, 0xf2, 0xea));
+        root.setPadding(dp(16), dp(12), dp(16), dp(24));
         scroll.addView(root);
+        root.addView(label(TAB_NAMES[idx], 20, true));
+        if (desc != null) root.addView(muted(desc));
+        scroll.setVisibility(idx == activePage ? View.VISIBLE : View.GONE);
+        pages[idx] = scroll;
+        container.addView(scroll);
+        return root;
+    }
 
-        root.addView(label("Hozin OTG Tools", 22, true));
-        root.addView(label("Alat servis dua HP lewat OTG. Open source, tanpa lisensi server, tanpa kendali remot.", 13, false));
+    private void showPage(int idx) {
+        activePage = idx;
+        for (int i = 0; i < pages.length; i++) {
+            if (pages[i] != null) pages[i].setVisibility(i == idx ? View.VISIBLE : View.GONE);
+            if (tabBtns[i] != null) styleTab(tabBtns[i], i == idx);
+        }
+    }
+
+    private void styleTab(Button b, boolean selected) {
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dp(18));
+        if (selected) g.setColor(C_ACCENT);
+        else {
+            g.setColor(Color.argb(36, 0xff, 0xff, 0xff));
+            g.setStroke(dp(1), Color.argb(70, 0xff, 0xff, 0xff));
+        }
+        b.setBackground(g);
+        b.setTextColor(Color.WHITE);
+    }
+
+    // ---------- UI ----------
+    private void buildUi() {
+        LinearLayout shell = new LinearLayout(this);
+        shell.setOrientation(LinearLayout.VERTICAL);
+        shell.setBackground(backdrop());
+
+        // Kepala tetap: judul, status sambungan, tombol sambung.
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.VERTICAL);
+        head.setPadding(dp(16), dp(14), dp(16), dp(4));
+        head.addView(label("Hozin OTG Tools", 22, true));
+        head.addView(muted("Alat servis dua HP lewat OTG. Open source, tanpa lisensi server, tanpa kendali remot."));
         status = label("Status: mencari HP target…", 14, true);
-        root.addView(status);
-        root.addView(btn("Sambungkan HP target (OTG)", v -> requestConnect()));
-        root.addView(label("Menu: Unlock Xiaomi · Flash · Recovery · Terminal · Debloat · Sideload. Gulir ke bawah, semua dalam satu layar.", 13, false));
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        sp.topMargin = dp(8); status.setLayoutParams(sp);
+        head.addView(status);
+        head.addView(btnPrimary("Sambungkan HP target (OTG)", v -> requestConnect()));
+        shell.addView(head);
 
-        section(root, "Info dan reboot");
-        root.addView(btn("Info perangkat", v -> run(() -> {
-            if (adb != null) log(adb.shell("getprop ro.product.manufacturer; getprop ro.product.model; getprop ro.build.version.release; getprop ro.build.fingerprint", 15000));
+        // Bilah tab yang bisa digeser.
+        HorizontalScrollView tabScroll = new HorizontalScrollView(this);
+        tabScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout tabRow = new LinearLayout(this);
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabRow.setPadding(dp(12), dp(8), dp(12), dp(8));
+        for (int i = 0; i < TAB_NAMES.length; i++) {
+            final int idx = i;
+            Button t = new Button(this);
+            t.setText(TAB_NAMES[i]); t.setAllCaps(false); t.setTextSize(13);
+            t.setPadding(dp(14), dp(6), dp(14), dp(6));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            p.rightMargin = dp(6); t.setLayoutParams(p);
+            t.setOnClickListener(v -> showPage(idx));
+            tabBtns[i] = t;
+            styleTab(t, i == activePage);
+            tabRow.addView(t);
+        }
+        tabScroll.addView(tabRow);
+        shell.addView(tabScroll);
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        shell.addView(container);
+
+        buildInfoPage(container);
+        buildAkunPage(container);
+        buildUblPage(container);
+        buildFlashPage(container);
+        buildRecoveryPage(container);
+        buildTerminalPage(container);
+        buildDebloatPage(container);
+        buildSideloadPage(container);
+        LinearLayout logPage = page(container, P_LOG, "Semua log dari tiap bagian terkumpul di sini.");
+        logPanel(logPage, P_LOG);
+
+        setContentView(shell);
+    }
+
+    private void buildInfoPage(LinearLayout container) {
+        LinearLayout root = page(container, P_INFO,
+                "Lihat info HP target dan reboot ke mode yang dibutuhkan.");
+        LinearLayout c = card(root);
+        c.addView(btn("Info perangkat", v -> run(() -> {
+            if (adb != null) logTo(P_INFO, adb.shell("getprop ro.product.manufacturer; getprop ro.product.model; getprop ro.build.version.release; getprop ro.build.fingerprint", 15000));
             else if (fb != null) {
-                log(fb.command("getvar:product", this::log));
-                log(fb.command("getvar:version-bootloader", this::log));
-                log(fb.command("getvar:unlocked", this::log));
-            } else log("Belum tersambung.");
+                logTo(P_INFO, fb.command("getvar:product", logger(P_INFO)));
+                logTo(P_INFO, fb.command("getvar:version-bootloader", logger(P_INFO)));
+                logTo(P_INFO, fb.command("getvar:unlocked", logger(P_INFO)));
+            } else logTo(P_INFO, "Belum tersambung.");
         })));
-        root.addView(btn("Reboot sistem", v -> reboot("")));
-        root.addView(btn("Reboot recovery", v -> reboot("recovery")));
-        root.addView(btn("Reboot bootloader / fastboot", v -> reboot("bootloader")));
+        c.addView(btn("Reboot sistem", v -> reboot("")));
+        c.addView(btn("Reboot recovery", v -> reboot("recovery")));
+        c.addView(btn("Reboot bootloader / fastboot", v -> reboot("bootloader")));
+        logPanel(root, P_INFO);
+    }
 
-        section(root, "Terminal ADB / fastboot");
-        cmdInput = input("Perintah shell ADB atau fastboot, mis. pm list packages", false);
-        root.addView(cmdInput);
-        root.addView(btn("Jalankan perintah", v -> {
-            String cmd = cmdInput.getText().toString().trim();
-            if (cmd.isEmpty()) return;
-            run(() -> {
-                if (adb != null) log("$ " + cmd + "\n" + adb.shell(cmd, 60000));
-                else if (fb != null) log("> " + cmd + "\n" + fb.command(cmd, this::log));
-                else log("Belum tersambung.");
-            });
-        }));
-
-        section(root, "Flash dan recovery (fastboot)");
-        partitionInput = input("Nama partisi, mis. recovery / boot / vbmeta", false);
-        root.addView(partitionInput);
-        root.addView(btn("Flash partisi dari berkas…", v -> pickFile("flash")));
-        root.addView(btn("Pasang recovery (flash recovery)…", v -> pickFile("recovery")));
-        root.addView(btn("Boot image sekali tanpa flash…", v -> pickFile("boot")));
-        root.addView(btn("Hapus partisi (erase)", v -> {
-            String part = partitionInput.getText().toString().trim();
-            if (part.isEmpty()) { toast("Isi nama partisi dulu."); return; }
-            confirm("Erase partisi " + part + "?", "Data di partisi itu hilang. Lanjutkan?",
-                    () -> run(() -> { if (fb != null) log(fb.command("erase:" + part, this::log)); else log("Butuh mode fastboot."); }));
-        }));
-
-        section(root, "Sideload recovery (PERCOBAAN)");
-        root.addView(btn("Kirim ZIP sideload…", v -> pickFile("sideload")));
-
-        section(root, "Debloat (ADB)");
-        packageInput = input("Nama paket, mis. com.miui.analytics", false);
-        root.addView(packageInput);
-        root.addView(btn("Daftar aplikasi sistem", v -> run(() -> {
-            if (adb != null) log(adb.shell("pm list packages -s", 30000)); else log("Butuh mode ADB.");
-        })));
-        root.addView(btn("Nonaktifkan paket untuk pengguna 0", v -> debloat("pm disable-user --user 0 ")));
-        root.addView(btn("Copot paket untuk pengguna 0", v -> debloat("pm uninstall --user 0 ")));
-        root.addView(btn("Aktifkan lagi paket", v -> debloat("pm enable ")));
-
-        section(root, "Unlock Xiaomi — akun milikmu sendiri (PERCOBAAN)");
-        root.addView(label("Login memakai akun Xiaomi kamu sendiri di HP ini. Kredensial tidak dikirim ke server kami, tidak masuk log, kata sandi tidak disimpan. Hanya token sesi yang disimpan terenkripsi di SQLite lokal dengan kunci Android Keystore.", 13, false));
-        root.addView(btn("Login Xiaomi akun saya (halaman resmi)", v ->
+    private void buildAkunPage(LinearLayout container) {
+        LinearLayout root = page(container, P_AKUN,
+                "Login memakai akun Xiaomi kamu sendiri di HP ini. Kredensial tidak dikirim ke server kami, tidak masuk log, kata sandi tidak disimpan. Hanya token sesi yang disimpan terenkripsi di SQLite lokal dengan kunci Android Keystore.");
+        LinearLayout c = card(root);
+        c.addView(btnPrimary("Login Xiaomi akun saya (halaman resmi)", v ->
                 startActivityForResult(new Intent(this, XiaomiLoginActivity.class), REQ_LOGIN)));
-        root.addView(btn("Salin HEX token sesi saya", v -> {
+        c.addView(btn("Salin HEX token sesi saya", v -> {
             String hex = session.loadToken();
             if (hex == null || HexToken.fromHex(hex) == null) { toast("Belum ada token sesi. Login dulu."); return; }
             ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
@@ -204,24 +393,27 @@ public final class MainActivity extends Activity {
             toast("HEX disalin. Ini setara kata sandi sesi, jangan dibagikan.");
         }));
         final EditText hexIn = input("Tempel HEX token sesi dari HP lain", false);
-        root.addView(hexIn);
-        root.addView(btn("Impor HEX token sesi", v -> {
+        c.addView(hexIn);
+        c.addView(btn("Impor HEX token sesi", v -> {
             HexToken t = HexToken.fromHex(hexIn.getText().toString());
             if (t == null) { toast("HEX tidak valid."); return; }
             boolean ok = session.saveToken(t.maskedUser(), t.toHex());
             hexIn.setText("");
-            log(ok ? "HEX token sesi terimpor dan tersimpan terenkripsi untuk akun " + t.maskedUser() + "."
+            logTo(P_AKUN, ok ? "HEX token sesi terimpor dan tersimpan terenkripsi untuk akun " + t.maskedUser() + "."
                    : "Gagal menyimpan HEX token sesi.");
         }));
-        root.addView(btn("Logout Xiaomi (hapus cookie login)", v -> {
+        c.addView(btn("Logout Xiaomi (hapus cookie login)", v -> {
             Intent i = new Intent(this, XiaomiLoginActivity.class);
             i.putExtra(XiaomiLoginActivity.EXTRA_LOGOUT, true);
             startActivityForResult(i, REQ_LOGIN);
         }));
+
+        LinearLayout c2 = card(root);
+        c2.addView(label("Sesi akun lokal", 15, true));
         final EditText acc = input("Akun Xiaomi (email / nomor / ID)", false);
         final EditText pwd = input("Kata sandi Xiaomi", true);
-        root.addView(acc); root.addView(pwd);
-        root.addView(btn("Simpan sesi akun saya", v -> {
+        c2.addView(acc); c2.addView(pwd);
+        c2.addView(btn("Simpan sesi akun saya", v -> {
             String a = acc.getText().toString().trim();
             String p = pwd.getText().toString();
             if (a.isEmpty() || p.isEmpty()) { toast("Isi akun dan kata sandi."); return; }
@@ -232,37 +424,96 @@ public final class MainActivity extends Activity {
             String token = "sesi-lokal-" + System.currentTimeMillis();
             boolean ok = session.saveToken(xiaomi.maskedAccount(), token);
             xiaomi.wipe();
-            log(ok ? "Token sesi tersimpan terenkripsi di SQLite lokal. Kata sandi sudah dihapus dari memori dan tidak disimpan."
+            logTo(P_AKUN, ok ? "Token sesi tersimpan terenkripsi di SQLite lokal. Kata sandi sudah dihapus dari memori dan tidak disimpan."
                    : "Gagal menyimpan token sesi.");
         }));
-        root.addView(btn("Hapus token sesi tersimpan", v -> {
+        c2.addView(btnDanger("Hapus token sesi tersimpan", v -> {
             session.clear(); xiaomi.wipe();
-            log("Token sesi lokal dihapus.");
+            logTo(P_AKUN, "Token sesi lokal dihapus.");
         }));
-        root.addView(btn("Cek status unlock (fastboot)", v -> run(() -> {
-            if (fb != null) log(fb.command("getvar:unlocked", this::log));
-            else log("Sambungkan target dalam mode fastboot untuk cek status unlock.");
+        logPanel(root, P_AKUN);
+    }
+
+    private void buildUblPage(LinearLayout container) {
+        LinearLayout root = page(container, P_UBL,
+                "Unlock bootloader Xiaomi (PERCOBAAN) memakai akun Xiaomi milikmu sendiri. Login dulu di tab Akun Xiaomi, lalu sambungkan target dalam mode fastboot.");
+        LinearLayout c = card(root);
+        c.addView(btn("Buka tab Akun Xiaomi", v -> showPage(P_AKUN)));
+        c.addView(btnPrimary("Cek status unlock (fastboot)", v -> run(() -> {
+            if (fb != null) {
+                logTo(P_UBL, fb.command("getvar:product", logger(P_UBL)));
+                logTo(P_UBL, fb.command("getvar:unlocked", logger(P_UBL)));
+            } else logTo(P_UBL, "Sambungkan target dalam mode fastboot untuk cek status unlock.");
         })));
+        c.addView(muted("Status unlocked: yes berarti bootloader sudah terbuka. Proses unlock resmi Xiaomi tetap mengikuti aturan Xiaomi (akun terikat perangkat dan masa tunggu)."));
+        logPanel(root, P_UBL);
+    }
 
-        section(root, "Log");
-        logView = label("", 12, false);
-        logView.setTypeface(Typeface.MONOSPACE);
-        logView.setTextIsSelectable(true);
-        logView.setGravity(Gravity.TOP);
-        logScroll = new ScrollView(this);
-        logScroll.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(260)));
-        logScroll.setBackgroundColor(Color.WHITE);
-        logScroll.addView(logView);
-        root.addView(logScroll);
-        root.addView(btn("Salin log", v -> {
-            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-            cm.setPrimaryClip(ClipData.newPlainText("log", logView.getText()));
-            toast("Log disalin.");
+    private void buildFlashPage(LinearLayout container) {
+        LinearLayout root = page(container, P_FLASH,
+                "Flash partisi lewat fastboot. Pastikan berkas dan nama partisi benar; flash yang salah bisa membuat target tidak menyala.");
+        LinearLayout c = card(root);
+        partitionInput = input("Nama partisi, mis. boot / vbmeta / recovery", false);
+        c.addView(partitionInput);
+        c.addView(btnPrimary("Flash partisi dari berkas…", v -> pickFile("flash")));
+        c.addView(btnDanger("Hapus partisi (erase)", v -> {
+            String part = partitionInput.getText().toString().trim();
+            if (part.isEmpty()) { toast("Isi nama partisi dulu."); return; }
+            confirm("Erase partisi " + part + "?", "Data di partisi itu hilang. Lanjutkan?",
+                    () -> run(() -> { if (fb != null) logTo(P_FLASH, fb.command("erase:" + part, logger(P_FLASH))); else logTo(P_FLASH, "Butuh mode fastboot."); }));
         }));
-        root.addView(btn("Bersihkan log", v -> logView.setText("")));
+        logPanel(root, P_FLASH);
+    }
 
-        setContentView(scroll);
+    private void buildRecoveryPage(LinearLayout container) {
+        LinearLayout root = page(container, P_RECOVERY,
+                "Pasang recovery lewat fastboot, atau boot image sekali tanpa menulis partisi.");
+        LinearLayout c = card(root);
+        c.addView(btnPrimary("Pasang recovery (flash recovery)…", v -> pickFile("recovery")));
+        c.addView(btn("Boot image sekali tanpa flash…", v -> pickFile("boot")));
+        c.addView(btn("Reboot recovery", v -> reboot("recovery")));
+        logPanel(root, P_RECOVERY);
+    }
+
+    private void buildTerminalPage(LinearLayout container) {
+        LinearLayout root = page(container, P_TERMINAL,
+                "Perintah shell ADB bila target mode ADB, atau perintah fastboot bila target mode fastboot.");
+        LinearLayout c = card(root);
+        cmdInput = input("Perintah, mis. pm list packages", false);
+        c.addView(cmdInput);
+        c.addView(btnPrimary("Jalankan perintah", v -> {
+            String cmd = cmdInput.getText().toString().trim();
+            if (cmd.isEmpty()) return;
+            run(() -> {
+                if (adb != null) logTo(P_TERMINAL, "$ " + cmd + "\n" + adb.shell(cmd, 60000));
+                else if (fb != null) logTo(P_TERMINAL, "> " + cmd + "\n" + fb.command(cmd, logger(P_TERMINAL)));
+                else logTo(P_TERMINAL, "Belum tersambung.");
+            });
+        }));
+        logPanel(root, P_TERMINAL);
+    }
+
+    private void buildDebloatPage(LinearLayout container) {
+        LinearLayout root = page(container, P_DEBLOAT,
+                "Nonaktifkan atau copot aplikasi sistem untuk pengguna 0 lewat ADB, tanpa root di target.");
+        LinearLayout c = card(root);
+        packageInput = input("Nama paket, mis. com.miui.analytics", false);
+        c.addView(packageInput);
+        c.addView(btn("Daftar aplikasi sistem", v -> run(() -> {
+            if (adb != null) logTo(P_DEBLOAT, adb.shell("pm list packages -s", 30000)); else logTo(P_DEBLOAT, "Butuh mode ADB.");
+        })));
+        c.addView(btn("Nonaktifkan paket untuk pengguna 0", v -> debloat("pm disable-user --user 0 ")));
+        c.addView(btnDanger("Copot paket untuk pengguna 0", v -> debloat("pm uninstall --user 0 ")));
+        c.addView(btn("Aktifkan lagi paket", v -> debloat("pm enable ")));
+        logPanel(root, P_DEBLOAT);
+    }
+
+    private void buildSideloadPage(LinearLayout container) {
+        LinearLayout root = page(container, P_SIDELOAD,
+                "Kirim ZIP ke recovery target mode ADB sideload (PERCOBAAN). Di target pilih Apply update from ADB dulu.");
+        LinearLayout c = card(root);
+        c.addView(btnPrimary("Kirim ZIP sideload…", v -> pickFile("sideload")));
+        logPanel(root, P_SIDELOAD);
     }
 
     // ---------- aksi ----------
@@ -274,12 +525,26 @@ public final class MainActivity extends Activity {
     }
     private void run(Runnable r) { exec.execute(r); }
 
-    public void log(String s) {
+    /** Logger fastboot yang menulis ke panel log bagian tertentu. */
+    private FastbootClient.Log logger(final int page) {
+        return s -> logTo(page, s);
+    }
+
+    /** Tulis ke log bagian itu dan ke tab Log gabungan. */
+    public void logTo(final int page, final String s) {
         if (s == null) return;
         runOnUiThread(() -> {
-            logView.append(s.endsWith("\n") ? s : s + "\n");
-            logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
+            appendLog(page, s);
+            if (page != P_LOG) appendLog(P_LOG, "[" + TAB_NAMES[page] + "] " + s);
         });
+    }
+
+    private void appendLog(int idx, String s) {
+        TextView lv = logViews[idx];
+        if (lv == null) return;
+        lv.append(s.endsWith("\n") ? s : s + "\n");
+        ScrollView sv = logScrolls[idx];
+        if (sv != null) sv.post(() -> sv.fullScroll(View.FOCUS_DOWN));
     }
 
     private void refreshStatus() {
@@ -300,7 +565,7 @@ public final class MainActivity extends Activity {
     private void requestConnect() {
         int[] mode = new int[1];
         UsbDevice d = UsbLink.find(this, mode);
-        if (d == null) { log("Tidak ada HP target mode ADB/fastboot di USB."); refreshStatus(); return; }
+        if (d == null) { logTo(P_INFO, "Tidak ada HP target mode ADB/fastboot di USB."); refreshStatus(); return; }
         UsbManager um = (UsbManager) getSystemService(USB_SERVICE);
         if (um.hasPermission(d)) { connect(d); return; }
         int flags = Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0;
@@ -312,30 +577,31 @@ public final class MainActivity extends Activity {
         run(() -> {
             if (usb != null) usb.close();
             usb = new UsbLink();
-            if (!usb.open(this, d)) { log("Gagal membuka USB target."); return; }
+            if (!usb.open(this, d)) { logTo(P_INFO, "Gagal membuka USB target."); return; }
             if (usb.mode == UsbLink.MODE_ADB) {
                 adb = new AdbClient(this, usb); fb = null;
                 StringBuilder sb = new StringBuilder();
                 boolean ok = adb.connect(sb);
-                log(sb.toString());
+                logTo(P_INFO, sb.toString());
                 if (!ok) { usb.close(); adb = null; }
             } else {
                 fb = new FastbootClient(usb); adb = null;
-                log("Fastboot tersambung.");
-                log(fb.command("getvar:product", this::log));
+                logTo(P_INFO, "Fastboot tersambung.");
+                logTo(P_INFO, fb.command("getvar:product", logger(P_INFO)));
             }
             runOnUiThread(this::refreshStatus);
         });
     }
 
     private void reboot(String target) {
+        final int page = activePage;
         run(() -> {
-            if (adb != null) log(adb.shell("reboot " + target, 10000));
+            if (adb != null) logTo(page, adb.shell("reboot " + target, 10000));
             else if (fb != null) {
-                if (target.equals("bootloader")) log(fb.command("reboot-bootloader", this::log));
-                else if (target.equals("recovery")) log(fb.command("reboot-recovery", this::log));
-                else log(fb.command("reboot", this::log));
-            } else log("Belum tersambung.");
+                if (target.equals("bootloader")) logTo(page, fb.command("reboot-bootloader", logger(page)));
+                else if (target.equals("recovery")) logTo(page, fb.command("reboot-recovery", logger(page)));
+                else logTo(page, fb.command("reboot", logger(page)));
+            } else logTo(page, "Belum tersambung.");
         });
     }
 
@@ -344,7 +610,7 @@ public final class MainActivity extends Activity {
         if (pkg.isEmpty()) { toast("Isi nama paket dulu."); return; }
         if (!pkg.matches("[a-zA-Z0-9_.]+")) { toast("Nama paket tidak valid."); return; }
         confirm("Debloat " + pkg + "?", "Perintah: " + prefix + pkg,
-                () -> run(() -> { if (adb != null) log(adb.shell(prefix + pkg, 30000)); else log("Butuh mode ADB."); }));
+                () -> run(() -> { if (adb != null) logTo(P_DEBLOAT, adb.shell(prefix + pkg, 30000)); else logTo(P_DEBLOAT, "Butuh mode ADB."); }));
     }
 
     private void pickFile(String action) {
@@ -355,11 +621,19 @@ public final class MainActivity extends Activity {
         startActivityForResult(i, REQ_FILE);
     }
 
+    /** Bagian tujuan log untuk aksi berkas. */
+    private int filePage(String action) {
+        if ("flash".equals(action)) return P_FLASH;
+        if ("recovery".equals(action) || "boot".equals(action)) return P_RECOVERY;
+        if ("sideload".equals(action)) return P_SIDELOAD;
+        return P_INFO;
+    }
+
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req == REQ_LOGIN) {
             if (res == RESULT_OK && data != null)
-                log("Login Xiaomi selesai untuk akun " + data.getStringExtra("maskedUser")
+                logTo(P_AKUN, "Login Xiaomi selesai untuk akun " + data.getStringExtra("maskedUser")
                         + (data.getBooleanExtra("saved", false)
                            ? ", token sesi tersimpan terenkripsi di SQLite lokal."
                            : ", token gagal disimpan."));
@@ -368,6 +642,7 @@ public final class MainActivity extends Activity {
         if (req != REQ_FILE || res != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         String action = pendingFileAction;
+        final int page = filePage(action);
         String part = partitionInput.getText().toString().trim();
         run(() -> {
             byte[] bytes;
@@ -379,25 +654,25 @@ public final class MainActivity extends Activity {
                 in.close();
                 bytes = out.toByteArray();
             } catch (Exception e) {
-                log("Gagal membaca berkas: " + e.getMessage());
+                logTo(page, "Gagal membaca berkas: " + e.getMessage());
                 return;
             }
-            log("Berkas dibaca: " + bytes.length + " byte.");
+            logTo(page, "Berkas dibaca: " + bytes.length + " byte.");
             if ("sideload".equals(action)) {
-                if (adb == null) { log("Sideload butuh target di recovery mode ADB sideload."); return; }
+                if (adb == null) { logTo(P_SIDELOAD, "Sideload butuh target di recovery mode ADB sideload."); return; }
                 StringBuilder sb = new StringBuilder();
                 boolean ok = adb.sideload(bytes, sb);
-                log(sb.toString() + (ok ? "Sideload OK." : "Sideload belum berhasil (PERCOBAAN)."));
+                logTo(P_SIDELOAD, sb.toString() + (ok ? "Sideload OK." : "Sideload belum berhasil (PERCOBAAN)."));
                 return;
             }
-            if (fb == null) { log("Flash/boot butuh mode fastboot."); return; }
+            if (fb == null) { logTo(page, "Flash/boot butuh mode fastboot."); return; }
             if ("flash".equals(action)) {
-                if (part.isEmpty()) { log("Isi nama partisi dulu."); return; }
-                log(fb.flash(part, bytes, this::log));
+                if (part.isEmpty()) { logTo(P_FLASH, "Isi nama partisi dulu."); return; }
+                logTo(P_FLASH, fb.flash(part, bytes, logger(P_FLASH)));
             } else if ("recovery".equals(action)) {
-                log(fb.flash("recovery", bytes, this::log));
+                logTo(P_RECOVERY, fb.flash("recovery", bytes, logger(P_RECOVERY)));
             } else if ("boot".equals(action)) {
-                log(fb.boot(bytes, this::log));
+                logTo(P_RECOVERY, fb.boot(bytes, logger(P_RECOVERY)));
             }
         });
     }
