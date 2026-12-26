@@ -9,11 +9,14 @@ export PATH="$JAVA_HOME/bin:$PATH"
 BUILD="$APP/build"
 OUT="${1:-$APP/HozinOTGTools-v1.1.0.apk}"
 KS="$APP/hozin-otg-tools.keystore"
+KS_PASS="${KEYSTORE_PASSWORD:-hozin-otg-tools}"
+KEY_PASS="${KEY_PASSWORD:-$KS_PASS}"
+ALIAS="${KEY_ALIAS:-hozinotg}"
 rm -rf "$BUILD"
 mkdir -p "$BUILD/classes" "$BUILD/dex"
 if [ ! -f "$KS" ]; then
-  keytool -genkeypair -keystore "$KS" -alias hozinotg -keyalg RSA -keysize 2048 \
-    -validity 10000 -storepass hozin-otg-tools -keypass hozin-otg-tools \
+  keytool -genkeypair -keystore "$KS" -alias "$ALIAS" -keyalg RSA -keysize 2048 \
+    -validity 10000 -storepass "$KS_PASS" -keypass "$KEY_PASS" \
     -dname "CN=Hozin OTG Tools, O=Hozin King, C=ID"
 fi
 find "$APP/src" -name '*.java' > "$BUILD/sources.txt"
@@ -30,8 +33,8 @@ with zipfile.ZipFile(sys.argv[1], "a", zipfile.ZIP_STORED) as z:
     z.write(sys.argv[2], "classes.dex")
 PY
 "$BT/zipalign" -f -p 4 "$BUILD/unsigned.apk" "$BUILD/aligned.apk"
-"$BT/apksigner" sign --ks "$KS" --ks-key-alias hozinotg \
-  --ks-pass pass:hozin-otg-tools --key-pass pass:hozin-otg-tools \
+"$BT/apksigner" sign --ks "$KS" --ks-key-alias "$ALIAS" \
+  --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" \
   --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
   --out "$OUT" "$BUILD/aligned.apk"
 "$BT/apksigner" verify --verbose "$OUT"
